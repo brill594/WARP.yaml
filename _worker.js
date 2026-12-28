@@ -1228,7 +1228,7 @@ const CFG = {
     mtu: 1280,
     dns: ["1.1.1.1", "8.8.8.8"],
     masquePort: 443,
-    enableIpv6: false,
+    enableIpv6: true,
     // AWG 混淆参数（jc/jmin/jmax/i1）不写死全局值：见 awgObfsOption()，按设备私钥 + 端点派生。
     // 端点配置：**按协议区分 IP 与端口，默认交叉展开（笛卡尔积：IP 外层、端口内层）**。
     // 即 每个 IP × 每个端口 = 一个节点，序号按协议各自从 1 递增。
@@ -1403,7 +1403,7 @@ mixed-port: 7890
 allow-lan: false
 mode: rule
 log-level: info
-ipv6: false
+ipv6: true
 # 降低延迟测量误差：统一用同一次握手结果，避免 urltest 抖动
 unified-delay: true
 tcp-concurrent: true
@@ -1436,7 +1436,7 @@ geo-update-interval: 24
 # ---------------------------------------------------------------------------
 dns:
   enable: true
-  ipv6: false
+  ipv6: true
   # 只监听本机；需要给局域网其它设备提供 DNS（如路由器场景）时再改为 0.0.0.0:1053
   # （TUN 场景由 dns-hijack 在进程内处理，不依赖该端口对外可达）
   listen: 127.0.0.1:1053

@@ -44,6 +44,7 @@ import.json
 reg.json
 state.json
 tools/*.json
+proxy.md
 
 # 日志文件
 *.log
