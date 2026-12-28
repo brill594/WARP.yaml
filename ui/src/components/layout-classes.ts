@@ -1,0 +1,15 @@
+export const pageClass = "flex flex-col gap-6";
+export const stackClass = "flex flex-col gap-[22px]";
+export const twoColumnClass = "grid gap-[22px] min-[1201px]:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]";
+export const formGridClass = "grid gap-x-5 min-[901px]:grid-cols-2";
+export const formActionsClass = "mt-1.5 flex flex-wrap items-center gap-2.5 border-t border-border pt-[18px]";
+export const actionsClass = "flex flex-wrap items-center gap-2";
+export const toolbarClass = "mb-4 flex flex-wrap items-center gap-2";
+export const headingRowClass = "flex flex-wrap items-end justify-between gap-x-4 gap-y-3";
+export const headingTextClass = "min-w-0 flex-[1_1_11rem] min-[601px]:basis-[260px]";
+export const descriptionListClass = "m-0 grid grid-cols-[110px_minmax(0,1fr)] gap-x-3.5 gap-y-2.5 text-[13px] [&>dt]:text-muted-foreground [&>dd]:m-0 [&>dd]:wrap-anywhere [&>dd]:text-ink-2";
+export const taskListClass = "m-0 list-none p-0 [&>li]:flex [&>li]:items-center [&>li]:gap-3 [&>li]:border-b [&>li]:border-border [&>li]:py-[13px] [&>li]:text-[13px] [&>li:first-child]:pt-0 [&>li:last-child]:border-0 [&>li:last-child]:pb-0 [&_li>.text]:min-w-0 [&_li>.text]:flex-1 [&_.ico]:grid [&_.ico]:size-[30px] [&_.ico]:shrink-0 [&_.ico]:place-items-center [&_.ico]:rounded-lg [&_.ico]:border [&_.ico]:border-border [&_.ico]:bg-secondary [&_.ico]:text-muted-foreground [&_.ico>svg]:size-[15px]";
+export const staleClass = "opacity-55 transition-opacity delay-250 duration-150 ease-linear motion-reduce:transition-none";
+export const topicGridClass = "[--card-grid-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr))]";
+export const statsGridClass = "[--card-grid-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr))]";
+export const plainPageClass = "mx-auto max-w-[640px] px-4 py-10";

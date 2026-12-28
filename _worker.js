@@ -1048,6 +1048,8 @@ function wgSummary(dev) {
         addressV4: dev.addressV4 || "",
         source: dev.source || "",
         ts: Number(dev.ts) || 0,
+        warpPlus: !!dev.warpPlus,
+        accountType: dev.accountType || "",
     };
 }
 function masqueSummary(dev) {
@@ -1057,6 +1059,8 @@ function masqueSummary(dev) {
         serverV4: dev.serverV4 || "",
         addressV4: dev.addressV4 || "",
         ts: Number(dev.ts) || 0,
+        warpPlus: !!dev.warpPlus,
+        accountType: dev.accountType || "",
     };
 }
 
@@ -3924,27 +3928,35 @@ const MIME = {
     map: "application/json; charset=utf-8",
 };
 
-async function serveAdminAsset(env, url) {
+async function fetchStaticFile(env, file) {
+    if (env && env.ASSETS && typeof env.ASSETS.fetch === "function") {
+        try {
+            const res = await env.ASSETS.fetch(new Request(`https://assets.local/${file}`));
+            if (res && res.ok) return res;
+        } catch { /* 回退远程源 */ }
+    }
     const base = rawBase(env);
+    return await fetch(`${base}/${file}`, { cf: { cacheEverything: true, cacheTtl: 300 } });
+}
+
+async function serveAdminAsset(env, url, method = "GET") {
     let file = url.pathname.slice("/admin/".length);
     if (file === "" || file.endsWith("/")) file += "index.html";
     if (file.includes("..")) return text("路径非法", 403);
 
     let upstream;
     try {
-        upstream = await fetch(`${base}/${file}`, { cf: { cacheEverything: true, cacheTtl: 300 } });
+        upstream = await fetchStaticFile(env, file);
     } catch (e) {
         return text(`上游请求失败：${errText(e)}`, 502);
     }
     if (!upstream.ok) return text(`上游返回 ${upstream.status}`, upstream.status);
 
     const ext = file.split(".").pop().toLowerCase();
-    // 构造全新响应头：天然丢掉 raw 的 CSP / X-Content-Type-Options / X-Frame-Options /
-    // Content-Encoding / Content-Length，也不需要 ACAO（同源使用）。
     const headers = new Headers();
     headers.set("content-type", MIME[ext] || "application/octet-stream");
-    headers.set("cache-control", "public, max-age=300, must-revalidate");
-    return new Response(upstream.body, { status: 200, headers });
+    headers.set("cache-control", file.startsWith("assets/") ? "public, max-age=31536000, immutable" : "no-store");
+    return new Response(method === "HEAD" ? null : upstream.body, { status: 200, headers });
 }
 
 /* ============================================================================
@@ -4317,9 +4329,6 @@ html[data-theme="dark"] .theme-toggle .icon-moon{display:none}
             <span class="brand-word">WARP<em>.yaml</em></span>
         </a>
         <div class="top-actions">
-            <a class="icon-link" href="https://github.com/CMToolbox/Warp.yaml" target="_blank" rel="noopener noreferrer" aria-label="项目源码（GitHub，新窗口打开）" title="项目源码（GitHub）">
-                <svg class="icon icon-fill" aria-hidden="true"><use href="#i-github"></use></svg>
-            </a>
             <button class="theme-toggle" type="button" data-theme-toggle aria-label="切换到夜间模式" title="切换到夜间模式">
                 <svg class="icon icon-moon" aria-hidden="true"><use href="#i-moon"></use></svg>
                 <svg class="icon icon-sun" aria-hidden="true"><use href="#i-sun"></use></svg>
@@ -4362,15 +4371,6 @@ html[data-theme="dark"] .theme-toggle .icon-moon{display:none}
             <span class="foot-lock">
                 <svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>
                 仅限管理员访问
-            </span>
-            <span class="foot-links">
-                <a class="foot-tg" href="https://t.me/CMLiussss" target="_blank" rel="noopener noreferrer" aria-label="CM 技术交流群" title="CM 技术交流群">
-                    <svg class="icon icon-fill" aria-hidden="true"><use href="#i-telegram"></use></svg>
-                </a>
-                <a class="foot-version" id="foot-version" href="https://github.com/CMToolbox/Warp.yaml" target="_blank" rel="noopener noreferrer" title="GitHub 项目地址">
-                    <svg class="icon" aria-hidden="true"><use href="#i-version"></use></svg>
-                    <span class="foot-version-text" id="foot-version-text">v1.0.0</span>
-                </a>
             </span>
         </p>
     </main>
@@ -7321,16 +7321,11 @@ export default {
             /* ---- 登录页 / ---- */
             if (pathname === "/" || pathname === "/index.html") {
                 if (method !== "GET" && method !== "HEAD") return text("请用 GET", 405);
-                // 已持有有效会话（Cookie / X-Auth-Key / Bearer 任一）时直接进面板，不再重复输入密码。
-                // 未配置 ADMIN（或 env 缺失）时没人能通过鉴权，照常展示登录页。
                 if (env && env.ADMIN && requireAuth(request, env, host, ua)) {
                     return new Response(null, { status: 302, headers: LOGIN_REDIRECT_HEADERS });
                 }
-                const base = rawBase(env);
-                // 登录页本身一律 no-store（与内置回退页一致）：该 URL 的响应取决于请求方的会话状态，
-                // 一旦被浏览器缓存，60 秒内会绕过上面的 Cookie 校验，又看到登录页。
                 try {
-                    const r = await fetch(`${base}/login.html`, { cf: { cacheEverything: true, cacheTtl: 300 } });
+                    const r = await fetchStaticFile(env, "index.html");
                     if (r.ok) {
                         const body = await r.text();
                         return new Response(method === "HEAD" ? null : body, {
@@ -7341,6 +7336,12 @@ export default {
                 } catch { /* 上游不可达 -> 用内置页 */ }
                 const fallback = fallbackLoginHtml();
                 return new Response(method === "HEAD" ? null : fallback, { status: 200, headers: HTML_HEADERS });
+            }
+
+            /* ---- /admin/assets/*：公开静态构建产物（无敏感数据），供登录页与面板共用 ---- */
+            if (pathname.startsWith("/admin/assets/")) {
+                if (method !== "GET" && method !== "HEAD") return text("请用 GET", 405);
+                return await serveAdminAsset(env, url, method);
             }
 
             /* ---- /admin：先鉴权，再重定向到 /admin/ ---- */
@@ -7356,7 +7357,7 @@ export default {
                 if (pathname === "/admin") {
                     return new Response(null, { status: 301, headers: { location: "/admin/" } });
                 }
-                return await serveAdminAsset(env, url);
+                return await serveAdminAsset(env, url, method);
             }
 
             /* ---- /api 前缀 ---- */
