@@ -17,6 +17,7 @@ const Version = '1.0', Build = '2026-12-28 18:39:25';
  *   ADMIN            必需，管理员密码明文（一切鉴权的根基）
  *   KV               必需，KV 命名空间
  *   ADMIN_RAW_BASE   可选，管理页静态资源源地址
+ *   REG_PROXIES      可选，自定义 WARP 注册反代地址列表（逗号或空白分隔）；设置后完全覆盖内置入口
  *   KV_CACHE_TTL     可选，KV 内存缓存 TTL（单位：秒，默认 300 即 5 分钟，上限同样为 300）；
  *                    配置值超出上限会被截断为 300 秒；0 或负数关闭缓存，非法值回退默认，
  *                    读写全部直连 KV（见第 3.1 节）。缓存只覆盖 WARP 凭证
@@ -48,18 +49,11 @@ const Version = '1.0', Build = '2026-12-28 18:39:25';
 /* ------------------------------ 1. 常量 ------------------------------ */
 
 const DEFAULT_RAW_BASE =
-    "https://raw.githubusercontent.com/CMToolbox/Warp.yaml/refs/heads/main/admin";
+    "https://raw.githubusercontent.com/brill594/WARP.yaml/refs/heads/main/admin";
 
-// 注册入口：路径前缀与 api.cloudflareclient.com 上的版本路径一一对应。
-// 每次注册 API 调用都会先随机打乱这些入口的顺序（见 regProxyOrder），
-// 第一个入口失败就换另一个，起到分流与容错的作用。
-// 注意：这里是内部实现细节，不得出现在响应文案、注释或文档里。
-const REG_PROXIES = [
-    "https://api-cloudflareclient-com.cmliussss.net",
-    "https://api-cloudflareclient-com.cmliussss.com",
-    "https://g-api-cloudflareclient-com.090227.xyz",
-    "https://f-api-cloudflareclient-com.090227.xyz",
-];
+// 默认不内置第三方注册反代（避免依赖他人域名）；
+// 如需在面板内在线注册，请通过环境变量 REG_PROXIES 配置自己的反代地址，或本机注册后直接写入 KV。
+const REG_PROXIES = [];
 
 // 注册端点降级链：path 与 ver（CF-Client-Version）必须严格对应，否则直接被拒。
 // 每个注册入口内部按此顺序依次尝试，一个入口的全部版本都失败后才换下一个入口。
@@ -793,12 +787,32 @@ function isRateLimited(status, bodyText) {
 }
 
 /**
+ * 解析当前生效的注册入口列表：若配置了 env.REG_PROXIES（逗号或空白分隔的 http/https 地址），
+ * 则只使用用户自定义入口；否则回退到内置 REG_PROXIES。
+ * @param {object} [env] Worker 环境
+ * @returns {string[]} 入口 base 地址数组
+ */
+function resolveRegProxies(env) {
+    const raw = env && typeof env.REG_PROXIES === "string" ? env.REG_PROXIES.trim() : "";
+    if (raw) {
+        const custom = raw
+            .split(/[\s,]+/)
+            .map((s) => s.trim().replace(/\/+$/, ""))
+            .filter((s) => /^https?:\/\//i.test(s));
+        if (custom.length) return custom;
+    }
+    return REG_PROXIES.slice();
+}
+
+/**
  * 打乱注册入口的尝试顺序（Fisher-Yates，随机源用 crypto.getRandomValues）。
  * 每次注册 API 调用前都调用一次，避免请求总是先落在同一个入口上。
+ * @param {object} [env] Worker 环境
  * @returns {string[]} 入口 base 地址数组（新数组，不改动 REG_PROXIES）
  */
-function regProxyOrder() {
-    const out = REG_PROXIES.slice();
+function regProxyOrder(env) {
+    const out = resolveRegProxies(env);
+    if (out.length <= 1) return out;
     const rand = crypto.getRandomValues(new Uint32Array(out.length));
     for (let i = out.length - 1; i > 0; i--) {
         const j = rand[i] % (i + 1);
@@ -821,10 +835,14 @@ function regProxyOrder() {
  * @param {object|null} body 请求体对象
  * @param {string|null} token 设备 token（PATCH 时需要）
  * @param {{tries:number}} stats 尝试计数（供上层汇报）
+ * @param {object} [env] Worker 环境（可选 REG_PROXIES）
  * @returns {Promise<object>} 上游 JSON
  */
-async function regCall(path, method, body, token, stats) {
-    const entries = regProxyOrder();
+async function regCall(path, method, body, token, stats, env) {
+    const entries = regProxyOrder(env);
+    if (entries.length === 0) {
+        throw new RegError("FAILED", "未配置注册反代（已禁用内置第三方反代；请配置环境变量 REG_PROXIES 或本地注册后写入 KV）");
+    }
     let attempts = 0;          // 总尝试次数（仅计数，不保留任何尝试明细）
     let rateLimited = false;   // 是否出现过限流响应（决定上层 HTTP 状态码）
 
@@ -943,9 +961,9 @@ function wgReserved(dev) {
 }
 
 /** AWG 用：只做第一步，保持 tunnel_type=wireguard。 */
-async function registerWireguard(stats) {
+async function registerWireguard(stats, env) {
     const kp = newWgKeyPair();
-    const j = await regCall("/reg", "POST", 第一步请求体(kp.publicKey), null, stats);
+    const j = await regCall("/reg", "POST", 第一步请求体(kp.publicKey), null, stats, env);
     const clientId = (j.config && typeof j.config.client_id === "string") ? j.config.client_id : "";
     const dev = {
         privateKey: kp.privateKey,
@@ -967,7 +985,7 @@ async function registerWireguard(stats) {
     };
     if (!dev.warpEnabled && dev.deviceId) {
         try {
-            await regCall(`/reg/${dev.deviceId}`, "PATCH", { warp_enabled: true }, dev.token, stats);
+            await regCall(`/reg/${dev.deviceId}`, "PATCH", { warp_enabled: true }, dev.token, stats, env);
             dev.warpEnabled = true;
         } catch { /* 保持 false，上层可见 */ }
     }
@@ -975,16 +993,16 @@ async function registerWireguard(stats) {
 }
 
 /** MASQUE 用：第一步建 wireguard 设备 -> 第二步 PATCH 换成 secp256r1/masque。 */
-async function registerMasque(stats) {
+async function registerMasque(stats, env) {
     const throwaway = newWgKeyPair();
-    const j1 = await regCall("/reg", "POST", 第一步请求体(throwaway.publicKey), null, stats);
+    const j1 = await regCall("/reg", "POST", 第一步请求体(throwaway.publicKey), null, stats, env);
 
     const kp = await newMasqueKeyPair();
     const j2 = await regCall(`/reg/${j1.id}`, "PATCH", {
         key: kp.spkiB64,
         key_type: "secp256r1",
         tunnel_type: "masque",
-    }, j1.token, stats);
+    }, j1.token, stats, env);
 
     const peer = (j2.config && j2.config.peers && j2.config.peers[0]) || {};
     const ep = peer.endpoint || {};
@@ -1058,7 +1076,7 @@ async function handleReg(env, request) {
     const runWg = async () => {
         try {
             const dev = await dedupe("wg", async () => {
-                const d = await registerWireguard(stats);
+                const d = await registerWireguard(stats, env);
                 await kvPutJson(env, KV_WG, d);
                 return d;
             });
@@ -1071,7 +1089,7 @@ async function handleReg(env, request) {
     const runMasque = async () => {
         try {
             const dev = await dedupe("masque", async () => {
-                const d = await registerMasque(stats);
+                const d = await registerMasque(stats, env);
                 await kvPutJson(env, KV_MASQUE, d);
                 return d;
             });

@@ -1977,11 +1977,7 @@
         OTHER: { name: "其他", emoji: "🌍", order: 8 }
     };
     var RAW_GITHUB_PREFIX = "https://raw.githubusercontent.com";
-    var RAW_MIRROR_DOMAINS = [
-        "https://github.090227.xyz/raw.githubusercontent.com",
-        "https://github.cmliussss.com/raw.githubusercontent.com",
-        "https://github.cmliussss.net/raw.githubusercontent.com"
-    ];
+    var RAW_MIRROR_DOMAINS = [];
 
     /* 与后端一致：mihomo 保留名 / WARP 节点名形态 / VPN Gate 节点名形态 */
     var CHAIN_RESERVED_NAMES = ["🚀 节点选择", "⚡ 自动选择", "🏠 落地选择", "DIRECT", "REJECT", "GLOBAL", "PASS"];
